@@ -53,17 +53,6 @@ func (c *symCache) Lookup(prefix, cwd string) ([]*symbol.Symbol, bool) {
 	return nil, false
 }
 
-func (c *symCache) Get(key string) ([]*symbol.Symbol, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	elem, ok := c.items[key]
-	if !ok {
-		return nil, false
-	}
-	c.ll.MoveToFront(elem)
-	return elem.Value.(*symCacheEntry).syms, true
-}
-
 func (c *symCache) Put(prefix, cwd string, syms []*symbol.Symbol) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -73,7 +62,12 @@ func (c *symCache) Put(prefix, cwd string, syms []*symbol.Symbol) {
 		c.ll.MoveToFront(elem)
 		return
 	}
-	elem := c.ll.PushFront(&symCacheEntry{key: key, syms: syms})
+	elem := c.ll.PushFront(
+		&symCacheEntry{
+			key:  key,
+			syms: syms,
+		},
+	)
 	c.items[key] = elem
 	if c.ll.Len() > c.max {
 		elem = c.ll.Back()

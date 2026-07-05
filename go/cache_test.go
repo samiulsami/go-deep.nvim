@@ -7,55 +7,6 @@ import (
 	"github.com/samiulsami/go-deep.nvim/go/symbol"
 )
 
-func TestSymCache(t *testing.T) {
-	c := newSymCache(2)
-	cwd := "/proj"
-
-	if _, ok := c.Get(cacheKey("a", cwd)); ok {
-		t.Fatal("empty cache should not return 'a'")
-	}
-
-	c.Put("a", cwd, []*symbol.Symbol{{Name: "A"}})
-	syms, ok := c.Get(cacheKey("a", cwd))
-	if !ok || syms[0].Name != "A" {
-		t.Fatal("should find 'a' with sym A")
-	}
-
-	c.Put("b", cwd, []*symbol.Symbol{{Name: "B"}})
-	c.Put("c", cwd, []*symbol.Symbol{{Name: "C"}})
-
-	if _, ok := c.Get(cacheKey("a", cwd)); ok {
-		t.Fatal("'a' should have been evicted on capacity overrun")
-	}
-	if _, ok := c.Get(cacheKey("b", cwd)); !ok {
-		t.Fatal("'b' should still be present")
-	}
-
-	c.Get(cacheKey("b", cwd))
-	c.Put("d", cwd, []*symbol.Symbol{{Name: "D"}})
-
-	if _, ok := c.Get(cacheKey("c", cwd)); ok {
-		t.Fatal("'c' should have been evicted; 'b' was moved to front by Get")
-	}
-}
-
-func TestSymCacheUpdate(t *testing.T) {
-	c := newSymCache(3)
-	cwd := "/proj"
-
-	c.Put("x", cwd, []*symbol.Symbol{{Name: "X"}})
-	c.Put("x", cwd, []*symbol.Symbol{{Name: "X2"}})
-
-	syms, ok := c.Get(cacheKey("x", cwd))
-	if !ok || syms[0].Name != "X2" {
-		t.Fatal("Put on existing key should update value and move to front")
-	}
-
-	if c.ll.Len() != 1 {
-		t.Fatal("updating same key should not grow the list")
-	}
-}
-
 func TestSymCacheLookupFallback(t *testing.T) {
 	c := newSymCache(10)
 	cwd := "/proj"
@@ -81,6 +32,40 @@ func TestSymCacheLookupFallback(t *testing.T) {
 		t.Fatal("Lookup should not find 'xyz'; below fallback threshold")
 	}
 	_ = syms
+}
+
+func TestSymCacheEviction(t *testing.T) {
+	c := newSymCache(2)
+	cwd := "/proj"
+
+	c.Put("abc", cwd, []*symbol.Symbol{{Name: "A"}})
+	c.Put("bcd", cwd, []*symbol.Symbol{{Name: "B"}})
+	c.Put("cde", cwd, []*symbol.Symbol{{Name: "C"}})
+
+	if _, ok := c.Lookup("abc", cwd); ok {
+		t.Fatal("'abc' should have been evicted on capacity overrun")
+	}
+	if _, ok := c.Lookup("bcd", cwd); !ok {
+		t.Fatal("'bcd' should still be present")
+	}
+}
+
+func TestSymCacheUpdateMovesToFront(t *testing.T) {
+	c := newSymCache(2)
+	cwd := "/proj"
+
+	c.Put("abc", cwd, []*symbol.Symbol{{Name: "A"}})
+	c.Put("bcd", cwd, []*symbol.Symbol{{Name: "B"}})
+	c.Put("abc", cwd, []*symbol.Symbol{{Name: "A2"}})
+	c.Put("cde", cwd, []*symbol.Symbol{{Name: "C"}})
+
+	syms, ok := c.Lookup("abc", cwd)
+	if !ok || len(syms) != 1 || syms[0].Name != "A2" {
+		t.Fatal("Put on existing key should update value and move to front")
+	}
+	if _, ok := c.Lookup("bcd", cwd); ok {
+		t.Fatal("'bcd' should have been evicted")
+	}
 }
 
 func TestSymCacheLookupFallbackMaxTrim(t *testing.T) {
@@ -121,10 +106,10 @@ func TestSymCacheLookupLRUOnFallback(t *testing.T) {
 
 	// Insert "def"; "bcd" should be evicted (oldest), not "abc".
 	c.Put("def", cwd, []*symbol.Symbol{{Name: "D"}})
-	if _, ok := c.Get(cacheKey("abc", cwd)); !ok {
+	if _, ok := c.Lookup("abc", cwd); !ok {
 		t.Fatal("'abc' should survive; it was moved to front by Lookup fallback")
 	}
-	if _, ok := c.Get(cacheKey("bcd", cwd)); ok {
+	if _, ok := c.Lookup("bcd", cwd); ok {
 		t.Fatal("'bcd' should have been evicted")
 	}
 }

@@ -29,15 +29,26 @@ func newSymCache(max int) *symCache {
 
 const (
 	minFallbackPrefixLen = 3
+	maxFallbackTrim      = 10
+	maxPrefixLen         = 100
 	defaultCacheSize     = 100
 )
 
 func (c *symCache) Lookup(prefix, cwd string) ([]*symbol.Symbol, bool) {
-	for len(prefix) >= minFallbackPrefixLen {
-		if syms, ok := c.Get(cacheKey(prefix, cwd)); ok {
-			return syms, true
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for trims := 0; trims <= maxFallbackTrim; trims++ {
+		if len(prefix) < minFallbackPrefixLen {
+			return nil, false
 		}
-		prefix = prefix[:len(prefix)-1]
+		key := cacheKey(prefix, cwd)
+		if elem, ok := c.items[key]; ok {
+			c.ll.MoveToFront(elem)
+			return elem.Value.(*symCacheEntry).syms, true
+		}
+		if trims < maxFallbackTrim {
+			prefix = prefix[:len(prefix)-1]
+		}
 	}
 	return nil, false
 }

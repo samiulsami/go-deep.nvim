@@ -49,6 +49,19 @@ type serveHandler struct {
 	stdlibIndex  *index.Index
 }
 
+type stdioCloser struct {
+	stdin  io.Closer
+	stdout io.Closer
+}
+
+func (c stdioCloser) Close() error {
+	err := c.stdin.Close()
+	if closeErr := c.stdout.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	return err
+}
+
 type fetchPool struct {
 	ctx  context.Context
 	jobs chan func()
@@ -136,10 +149,17 @@ func runServe(ctx context.Context, stdout io.WriteCloser, args []string) error {
 		}
 	}
 
-	endpoint, err := rpc.NewEndpoint(os.Stdin, stdout, stdout, rpc.WithLogf(log.Printf))
+	endpoint, err := rpc.NewEndpoint(os.Stdin, stdout, stdioCloser{stdin: os.Stdin, stdout: stdout}, rpc.WithLogf(log.Printf))
 	if err != nil {
 		return err
 	}
+	go func() {
+		<-ctx.Done()
+		err := endpoint.Close()
+		if err != nil {
+			log.Printf("error closing endpoint: %v", err)
+		}
+	}()
 
 	var cache *symCache
 	if cfg.CompletionCache && cfg.WorkspaceSymbols {
@@ -153,6 +173,7 @@ func runServe(ctx context.Context, stdout io.WriteCloser, args []string) error {
 			return fmt.Errorf("workspace client: %w", err)
 		}
 		goplsManager = mgr
+		defer goplsManager.Close()
 	}
 
 	var stdlibIndex *index.Index
@@ -194,11 +215,23 @@ func (handler *serveHandler) serve(endpoint *rpc.Endpoint) error {
 		return err
 	}
 	log.Printf("serve: ready")
-	return endpoint.Serve()
+	err := endpoint.Serve()
+	if err != nil && handler.ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func normalizePrefix(prefix string) string {
+	if len(prefix) > maxPrefixLen {
+		return prefix[:maxPrefixLen]
+	}
+	return prefix
 }
 
 func (handler *serveHandler) handleSymbols(endpoint *rpc.Endpoint, req complete.Request) {
 	id := handler.reqID.Add(1)
+	req.Prefix = normalizePrefix(req.Prefix)
 
 	effectiveOpts := handler.options
 	if req.Options != nil {

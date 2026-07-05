@@ -19,10 +19,6 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		os.Exit(0)
-	}()
 
 	if len(os.Args) < 2 {
 		log.Fatal("usage: go-deep serve [flags]")
@@ -41,7 +37,6 @@ func main() {
 		log.Print(err)
 		os.Exit(1)
 	}
-	os.Exit(0)
 }
 
 func runBuildIndex(ctx context.Context, args []string) error {

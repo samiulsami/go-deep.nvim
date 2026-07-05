@@ -31,35 +31,42 @@ type LspSymbol struct {
 }
 
 type Client struct {
-	cmd  *exec.Cmd
-	conn jsonrpc2.Conn
+	cmd        *exec.Cmd
+	conn       jsonrpc2.Conn
+	connCtx    context.Context
+	connCancel context.CancelFunc
 }
 
 func NewClient(ctx context.Context, cwd string) (*Client, error) {
-	ctx, cancel := context.WithTimeout(ctx, clientInitTimeout)
-	defer cancel()
+	connCtx, connCancel := context.WithCancel(ctx)
 
 	cmd := exec.Command("gopls", "-remote=auto")
 	cmd.Dir = cwd
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		connCancel()
 		return nil, fmt.Errorf("gopls stdin pipe: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		connCancel()
 		return nil, fmt.Errorf("gopls stdout pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
+		connCancel()
 		return nil, fmt.Errorf("start gopls: %w", err)
 	}
 
 	stream := jsonrpc2.NewStream(&stdioRWC{stdin: stdin, stdout: stdout})
 	conn := jsonrpc2.NewConn(stream)
-	conn.Go(context.Background(), jsonrpc2.MethodNotFoundHandler)
+	conn.Go(connCtx, jsonrpc2.MethodNotFoundHandler)
+
+	initCtx, initCancel := context.WithTimeout(ctx, clientInitTimeout)
+	defer initCancel()
 
 	var initResult any
-	if _, err := conn.Call(ctx, "initialize", map[string]any{
+	if _, err := conn.Call(initCtx, "initialize", map[string]any{
 		"processId": nil,
 		"rootUri":   "file://" + cwd,
 		"capabilities": map[string]any{
@@ -69,18 +76,19 @@ func NewClient(ctx context.Context, cwd string) (*Client, error) {
 			{"uri": "file://" + cwd, "name": "workspace"},
 		},
 	}, &initResult); err != nil {
-		cleanupFailedClient(conn, cmd, "init failure")
+		cleanupFailedClient(conn, cmd, connCancel, "init failure")
 		return nil, fmt.Errorf("gopls initialize: %w", err)
 	}
-	if err := conn.Notify(ctx, "initialized", map[string]any{}); err != nil {
-		cleanupFailedClient(conn, cmd, "initialized failure")
+	if err := conn.Notify(initCtx, "initialized", map[string]any{}); err != nil {
+		cleanupFailedClient(conn, cmd, connCancel, "initialized failure")
 		return nil, fmt.Errorf("gopls initialized: %w", err)
 	}
 
-	return &Client{cmd: cmd, conn: conn}, nil
+	return &Client{cmd: cmd, conn: conn, connCtx: connCtx, connCancel: connCancel}, nil
 }
 
-func cleanupFailedClient(conn jsonrpc2.Conn, cmd *exec.Cmd, context string) {
+func cleanupFailedClient(conn jsonrpc2.Conn, cmd *exec.Cmd, connCancel context.CancelFunc, context string) {
+	connCancel()
 	if err := conn.Close(); err != nil {
 		log.Printf("gopls close after %s: %v", context, err)
 	}
@@ -98,8 +106,14 @@ func (c *Client) WorkspaceSymbol(ctx context.Context, query string) ([]*LspSymbo
 }
 
 func (c *Client) kill() {
+	c.connCancel()
 	if err := c.conn.Close(); err != nil {
 		log.Printf("failed to close gopls connection: %v", err)
+	}
+	select {
+	case <-c.conn.Done():
+	case <-time.After(2 * time.Second):
+		log.Printf("gopls connection did not close within timeout")
 	}
 	if err := c.cmd.Process.Kill(); err != nil {
 		log.Printf("failed to kill gopls process: %v", err)
@@ -137,6 +151,18 @@ func NewManager(ctx context.Context, cwd string) (*Manager, error) {
 		return nil, err
 	}
 	return &Manager{ctx: ctx, cwd: cwd, client: client}, nil
+}
+
+// Close kills the current gopls client if any. Safe to call more than once.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	client := m.client
+	m.client = nil
+	m.mu.Unlock()
+
+	if client != nil {
+		client.kill()
+	}
 }
 
 func (m *Manager) WorkspaceSymbol(ctx context.Context, cwd string, query string) ([]*LspSymbol, error) {

@@ -250,12 +250,12 @@ func (handler *serveHandler) handleSymbols(endpoint *rpc.Endpoint, req complete.
 	workspaceSymbolsEnabled := effectiveOpts.WorkspaceSymbols && handler.goplsManager != nil
 
 	var seenHashes map[string]struct{}
+	if workspaceSymbolsEnabled {
+		seenHashes = make(map[string]struct{})
+	}
 	sentFinal := false
 	if handler.stdlibIndex != nil {
 		if stdlibSymbols := handler.stdlibIndex.Symbols(); len(stdlibSymbols) > 0 {
-			if workspaceSymbolsEnabled {
-				seenHashes = make(map[string]struct{})
-			}
 			items := complete.Build(buildReq, seenHashes, stdlibSymbols)
 			final := !workspaceSymbolsEnabled
 			handler.sendSymbols(id, endpoint, req.RequestID, items, final)

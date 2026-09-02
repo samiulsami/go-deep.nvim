@@ -38,6 +38,19 @@ func TestFilterSymbolsDedup(t *testing.T) {
 	}
 }
 
+func TestBuildDeduplicatesAcrossBatches(t *testing.T) {
+	seen := make(map[string]struct{})
+	opts := defaultOpts()
+	req := Request{Prefix: "pri", Options: &opts}
+	sym := baseSym("Println", "fmt", symbol.FunctionKind)
+
+	first := Build(req, seen, []*symbol.Symbol{sym})
+	second := Build(req, seen, []*symbol.Symbol{sym})
+	if len(first) != 1 || len(second) != 0 {
+		t.Fatalf("expected symbol only in first batch, got %d and %d items", len(first), len(second))
+	}
+}
+
 func TestFilterSymbolsSameFileExcluded(t *testing.T) {
 	s := baseSym("Println", "fmt", symbol.FunctionKind)
 	s.Location.Path = "/proj/main.go"

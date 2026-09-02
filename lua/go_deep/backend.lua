@@ -27,6 +27,28 @@ local function read_build_version(path)
 	return vim.trim(lines[1]) == backend_build_version
 end
 
+local function parse_go_version(version)
+	local major, minor = version:match("go(%d+)%.(%d+)")
+	return tonumber(major), tonumber(minor)
+end
+
+local function backend_parser_is_stale()
+	if vim.fn.executable("go") ~= 1 then
+		return false
+	end
+	local current = vim.system({ "go", "env", "GOVERSION" }, { text = true }):wait()
+	local built = vim.system({ "go", "version", "-m", M.built_binary }, { text = true }):wait()
+	if current.code ~= 0 or built.code ~= 0 then
+		return true
+	end
+	local current_major, current_minor = parse_go_version(vim.trim(current.stdout or ""))
+	local built_major, built_minor = parse_go_version(vim.trim(built.stdout or ""))
+	if not current_major or not built_major then
+		return true
+	end
+	return built_major < current_major or (built_major == current_major and built_minor < current_minor)
+end
+
 ---@return boolean
 local function needs_rebuild()
 	if not M.built_binary or not M.built_version_file then
@@ -35,7 +57,7 @@ local function needs_rebuild()
 	if vim.fn.executable(M.built_binary) ~= 1 then
 		return true
 	end
-	return not read_build_version(M.built_version_file)
+	return not read_build_version(M.built_version_file) or backend_parser_is_stale()
 end
 
 ---@param path string | nil

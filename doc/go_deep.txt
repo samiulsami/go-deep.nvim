@@ -346,6 +346,13 @@ FLOW                                                       *go_deep-flow*
 3. On `CompleteDone`, the plugin inserts the missing import statement using
    tree-sitter.
 
+Both completion providers prefer an alias already used in the current file.
+For a missing import, they try the most frequent explicit alias in the
+attached gopls workspace, the package name, then the usual collision
+fallback. Aliases in use by other imports are skipped. The backend learns
+aliases from saved Go files and breaks ties alphabetically. Completion
+continues during the first background scan and subsequent cache refreshes.
+
 ============================================================================== 
 BACKEND BINARY                                      *go_deep-binary*
 

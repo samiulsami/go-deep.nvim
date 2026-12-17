@@ -202,6 +202,19 @@ missing import on accept.
 Only the vetted Go symbol kinds are surfaced: types, interfaces,
 functions, variables, constants, and structs.
 
+## Import aliases
+
+Both completion providers reuse the current file's alias for an imported
+package. For a missing import, they prefer the most frequent explicit alias in
+the attached `gopls` workspace. If that alias is already in use for another
+import, they try the package name and then the usual collision fallback.
+
+The Go backend learns aliases from saved Go files, including tests, and skips
+vendor, testdata, and hidden directories. It breaks ties alphabetically. The
+first scan runs in the background, so completion can use the package name
+while the cache warms. Requests refresh the cache in the background after a
+minute.
+
 ## Logs
 
 - backend logs are written to `$CACHE/go_deep/logs/YYYYMMDD-HHMMSS-PID.log`

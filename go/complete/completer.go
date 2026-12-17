@@ -18,20 +18,22 @@ type ProcessOptions struct {
 }
 
 type Request struct {
-	RequestID     uint64            `msgpack:"request_id"`
-	Prefix        string            `msgpack:"prefix"`
-	Filepath      string            `msgpack:"filepath"`
-	CWD           string            `msgpack:"cwd"`
-	ImportedPaths map[string]string `msgpack:"imported_paths"`
-	Options       *ProcessOptions   `msgpack:"options"`
+	RequestID      uint64            `msgpack:"request_id"`
+	Prefix         string            `msgpack:"prefix"`
+	Filepath       string            `msgpack:"filepath"`
+	CWD            string            `msgpack:"cwd"`
+	WorkspaceRoot  string            `msgpack:"workspace_root"`
+	ProjectAliases map[string]string `msgpack:"-"`
+	ImportedPaths  map[string]string `msgpack:"imported_paths"`
+	Options        *ProcessOptions   `msgpack:"options"`
 }
 
 type CompletionItem struct {
-	Word     string `msgpack:"word"`
-	Abbr     string `msgpack:"abbr"`
-	Menu     string `msgpack:"menu"`
-	Info     string `msgpack:"info"`
-	Kind     string `msgpack:"kind"`
+	Word    string `msgpack:"word"`
+	Abbr    string `msgpack:"abbr"`
+	Menu    string `msgpack:"menu"`
+	Info    string `msgpack:"info"`
+	Kind    string `msgpack:"kind"`
 	ICase    int    `msgpack:"icase"`
 	Dup      int    `msgpack:"dup"`
 	UserData string `msgpack:"user_data"`

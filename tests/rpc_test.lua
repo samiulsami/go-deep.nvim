@@ -7,6 +7,7 @@ vim.g.go_deep = {
 local original_get_clients = vim.lsp.get_clients
 local passed = 0
 local total = 0
+local alias_fixture
 
 local function check(name, ok)
 	total = total + 1
@@ -209,11 +210,61 @@ local ok, err = pcall(function()
 	check("backend survives completion in a no-import buffer", not exited)
 	check("bare 'Builder' -> strings.Builder (no-import buffer)", words["strings.Builder"] == true)
 
+	-- Verify that a completion uses aliases from its gopls workspace.
+	alias_fixture = vim.fn.tempname()
+	local root = vim.fs.joinpath(alias_fixture, "workspace")
+	vim.fn.mkdir(root, "p")
+	vim.fn.writefile({ "package main", "", 'import str "strings"' }, vim.fs.joinpath(root, "other.go"))
+	vim.api.nvim_buf_set_name(bufnr, vim.fs.joinpath(root, "main.go"))
+	vim.lsp.get_clients = function(opts)
+		if opts and (opts.bufnr == 0 or opts.bufnr == bufnr) then
+			return {
+				{
+					name = "gopls",
+					workspace_folders = { { uri = vim.uri_from_fname(root), name = "workspace" } },
+				},
+			}
+		end
+		return original_get_clients(opts)
+	end
+
+	local meta
+	local pending = false
+	local alias_opts = vim.tbl_extend("force", cfg, { workspace_symbols = false })
+	vim.wait(5000, function()
+		if meta then
+			return true
+		end
+		if not pending then
+			pending = client.complete(bufnr, "Builder", alias_opts, {
+				on_items = function(reply)
+					for _, item in ipairs(reply.items or {}) do
+						if item.word == "str.Builder" then
+							meta = require("go_deep.utils").decode_complete_user_data(item.user_data)
+						end
+					end
+					pending = not reply.final
+				end,
+				on_error = function()
+					pending = false
+				end,
+			})
+		end
+		return false
+	end, 50)
+	check("completion uses the alias from the gopls workspace", meta and meta.package_alias == "str")
+	local applied = meta and require("go_deep.imports").apply(bufnr, meta.import_path, meta.package_alias)
+	local imported_paths = require("go_deep.treesitter").get_imported_paths(bufnr)
+	check("accepting the completion inserts the same alias", applied and imported_paths.strings == "str")
+
 	print(string.format("\n%d/%d tests passed", passed, total))
 end)
 
 vim.lsp.get_clients = original_get_clients
 vim.cmd("bwipeout!")
+if alias_fixture then
+	vim.fn.delete(alias_fixture, "rf")
+end
 
 if not ok then
 	print("RPC test crashed: " .. tostring(err))

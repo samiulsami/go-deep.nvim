@@ -1,6 +1,7 @@
 package complete
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/samiulsami/go-deep.nvim/go/symbol"
@@ -141,5 +142,42 @@ func TestBuildWithNoOptions(t *testing.T) {
 	items := Build(req, nil, syms)
 	if len(items) != 0 {
 		t.Fatalf("Build with nil options (MaxItems=0) should return no items, got %d", len(items))
+	}
+}
+
+func TestBuildPackageAlias(t *testing.T) {
+	sym := baseSym("Builder", "strings", symbol.TypeKind)
+	sym.PackageName = "strings"
+	opts := defaultOpts()
+	cases := []struct {
+		name      string
+		imported  map[string]string
+		preferred string
+		wantAlias string
+	}{
+		{name: "current import", imported: map[string]string{"strings": "here"}, preferred: "common", wantAlias: "here"},
+		{name: "project alias", preferred: "common", wantAlias: "common"},
+		{name: "package name", wantAlias: "strings"},
+		{name: "project alias in use", imported: map[string]string{"example.com/other": "common"}, preferred: "common", wantAlias: "strings"},
+		{name: "both in use", imported: map[string]string{"example.com/one": "common", "example.com/two": "strings", "example.com/three": "strings1"}, preferred: "common", wantAlias: "strings2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := Request{Prefix: "Builder", ImportedPaths: tc.imported, ProjectAliases: map[string]string{"strings": tc.preferred}, Options: &opts}
+			items := Build(req, nil, []*symbol.Symbol{sym})
+			if len(items) != 1 {
+				t.Fatalf("Build returned %d items, want 1", len(items))
+			}
+			if got, want := items[0].Word, tc.wantAlias+".Builder"; got != want {
+				t.Errorf("completion word = %q, want %q", got, want)
+			}
+			var data userDataWrap
+			if err := json.Unmarshal([]byte(items[0].UserData), &data); err != nil {
+				t.Fatal(err)
+			}
+			if got := data.GoDeep.PackageAlias; got != tc.wantAlias {
+				t.Errorf("import alias = %q, want %q", got, tc.wantAlias)
+			}
+		})
 	}
 }

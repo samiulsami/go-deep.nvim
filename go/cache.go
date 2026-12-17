@@ -7,24 +7,56 @@ import (
 	"github.com/samiulsami/go-deep.nvim/go/symbol"
 )
 
-type symCacheEntry struct {
-	key  string
-	syms []*symbol.Symbol
+type lruEntry[T any] struct {
+	key   string
+	value T
 }
 
-type symCache struct {
-	mu    sync.Mutex
+// lruCache is used under the caller's lock.
+type lruCache[T any] struct {
 	max   int
 	items map[string]*list.Element
 	ll    *list.List
 }
 
-func newSymCache(max int) *symCache {
-	return &symCache{
+func newLRUCache[T any](max int) *lruCache[T] {
+	return &lruCache[T]{
 		max:   max,
 		items: make(map[string]*list.Element),
 		ll:    list.New(),
 	}
+}
+
+func (c *lruCache[T]) get(key string) (T, bool) {
+	if elem, ok := c.items[key]; ok {
+		c.ll.MoveToFront(elem)
+		return elem.Value.(*lruEntry[T]).value, true
+	}
+	var zero T
+	return zero, false
+}
+
+func (c *lruCache[T]) put(key string, value T) {
+	if elem, ok := c.items[key]; ok {
+		elem.Value.(*lruEntry[T]).value = value
+		c.ll.MoveToFront(elem)
+		return
+	}
+	c.items[key] = c.ll.PushFront(&lruEntry[T]{key: key, value: value})
+	if c.ll.Len() > c.max {
+		elem := c.ll.Back()
+		delete(c.items, elem.Value.(*lruEntry[T]).key)
+		c.ll.Remove(elem)
+	}
+}
+
+type symCache struct {
+	mu    sync.Mutex
+	cache *lruCache[[]*symbol.Symbol]
+}
+
+func newSymCache(max int) *symCache {
+	return &symCache{cache: newLRUCache[[]*symbol.Symbol](max)}
 }
 
 const (
@@ -41,10 +73,8 @@ func (c *symCache) Lookup(prefix, cwd string) ([]*symbol.Symbol, bool) {
 		if len(prefix) < minFallbackPrefixLen {
 			return nil, false
 		}
-		key := cacheKey(prefix, cwd)
-		if elem, ok := c.items[key]; ok {
-			c.ll.MoveToFront(elem)
-			return elem.Value.(*symCacheEntry).syms, true
+		if syms, ok := c.cache.get(cacheKey(prefix, cwd)); ok {
+			return syms, true
 		}
 		if trims < maxFallbackTrim {
 			prefix = prefix[:len(prefix)-1]
@@ -56,24 +86,7 @@ func (c *symCache) Lookup(prefix, cwd string) ([]*symbol.Symbol, bool) {
 func (c *symCache) Put(prefix, cwd string, syms []*symbol.Symbol) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := cacheKey(prefix, cwd)
-	if elem, ok := c.items[key]; ok {
-		elem.Value.(*symCacheEntry).syms = syms
-		c.ll.MoveToFront(elem)
-		return
-	}
-	elem := c.ll.PushFront(
-		&symCacheEntry{
-			key:  key,
-			syms: syms,
-		},
-	)
-	c.items[key] = elem
-	if c.ll.Len() > c.max {
-		elem = c.ll.Back()
-		delete(c.items, elem.Value.(*symCacheEntry).key)
-		c.ll.Remove(elem)
-	}
+	c.cache.put(cacheKey(prefix, cwd), syms)
 }
 
 func cacheKey(prefix, cwd string) string {

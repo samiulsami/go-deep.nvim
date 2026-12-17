@@ -16,7 +16,7 @@ func buildItems(req Request, syms []*symbol.Symbol) []CompletionItem {
 	items := make([]CompletionItem, len(syms))
 	packageNames := make(map[string]string)
 	for i, s := range syms {
-		alias := resolvePackageAlias(s, req.ImportedPaths, packageNames)
+		alias := resolvePackageAlias(s, req.ImportedPaths, req.ProjectAliases[s.ImportPath], packageNames)
 		items[i] = buildCompletionItem(s, alias)
 	}
 	return items
@@ -59,9 +59,12 @@ func buildCompletionItem(s *symbol.Symbol, alias string) CompletionItem {
 	}
 }
 
-func resolvePackageAlias(s *symbol.Symbol, importedPaths map[string]string, packageNames map[string]string) string {
+func resolvePackageAlias(s *symbol.Symbol, importedPaths map[string]string, projectAlias string, packageNames map[string]string) string {
 	if importedAlias := importedPaths[s.ImportPath]; importedAlias != "" {
 		return importedAlias
+	}
+	if projectAlias != "" && !packageNameConflict(projectAlias, importedPaths) {
+		return projectAlias
 	}
 
 	pkgName := resolvePackageName(s, packageNames)

@@ -113,6 +113,7 @@ end
 ---@field public prefix string
 ---@field public filepath string
 ---@field public cwd string
+---@field public workspace_root string | nil
 ---@field public imported_paths table<string, string>
 ---@field public min_prefix_length integer | nil
 ---@field public options table | nil
@@ -168,6 +169,39 @@ function M.has_gopls(bufnr)
 end
 
 ---@param bufnr integer
+---@param filepath string
+---@return string | nil
+local function workspace_root(bufnr, filepath)
+	if filepath == "" then
+		return nil
+	end
+
+	local root
+	local function consider(path)
+		if type(path) == "string" and path ~= "" then
+			path = vim.fs.normalize(path)
+			if vim.fs.relpath(path, filepath) and (not root or #path > #root) then
+				root = path
+			end
+		end
+	end
+
+	for _, lsp in ipairs(vim.lsp.get_clients({ bufnr = bufnr, name = "gopls" })) do
+		local folders = lsp.workspace_folders
+		if type(folders) == "table" and #folders > 0 then
+			for _, folder in ipairs(folders) do
+				if vim.startswith(folder.uri, "file://") then
+					consider(vim.uri_to_fname(folder.uri))
+				end
+			end
+		else
+			consider(lsp.root_dir or (lsp.config and lsp.config.root_dir))
+		end
+	end
+	return root
+end
+
+---@param bufnr integer
 ---@param prefix string
 ---@param opts go_deep.Config
 ---@param handlers go_deep.client.RequestHandlers
@@ -180,10 +214,12 @@ function M.complete(bufnr, prefix, opts, handlers)
 		imported_paths = vim.empty_dict()
 	end
 
+	local filepath = vim.api.nvim_buf_get_name(bufnr)
 	local req = {
 		prefix = prefix,
-		filepath = vim.api.nvim_buf_get_name(bufnr),
+		filepath = filepath,
 		cwd = vim.fn.getcwd(),
+		workspace_root = workspace_root(bufnr, filepath),
 		imported_paths = imported_paths,
 	}
 	if opts then

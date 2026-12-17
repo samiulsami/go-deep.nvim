@@ -39,14 +39,15 @@ type replyPayload struct {
 }
 
 type serveHandler struct {
-	ctx          context.Context
-	cfg          serveConfig
-	goplsManager *gopls.Manager
-	options      complete.ProcessOptions
-	reqID        atomic.Uint64
-	cache        *symCache
-	fetchPool    *fetchPool
-	stdlibIndex  *index.Index
+	ctx            context.Context
+	cfg            serveConfig
+	goplsManager   *gopls.Manager
+	options        complete.ProcessOptions
+	reqID          atomic.Uint64
+	cache          *symCache
+	projectAliases *projectAliasCache
+	fetchPool      *fetchPool
+	stdlibIndex    *index.Index
 }
 
 type stdioCloser struct {
@@ -196,13 +197,14 @@ func runServe(ctx context.Context, stdout io.WriteCloser, args []string) error {
 	}
 
 	h := &serveHandler{
-		ctx:          ctx,
-		cfg:          cfg,
-		goplsManager: goplsManager,
-		options:      opts,
-		fetchPool:    fetchPool,
-		cache:        cache,
-		stdlibIndex:  stdlibIndex,
+		ctx:            ctx,
+		cfg:            cfg,
+		goplsManager:   goplsManager,
+		options:        opts,
+		fetchPool:      fetchPool,
+		cache:          cache,
+		projectAliases: newProjectAliasCache(scanProjectAliases),
+		stdlibIndex:    stdlibIndex,
 	}
 
 	return h.serve(endpoint)
@@ -238,14 +240,9 @@ func (handler *serveHandler) handleSymbols(endpoint *rpc.Endpoint, req complete.
 		effectiveOpts = *req.Options
 	}
 
-	buildReq := complete.Request{
-		RequestID:     req.RequestID,
-		Prefix:        req.Prefix,
-		Filepath:      req.Filepath,
-		CWD:           req.CWD,
-		ImportedPaths: req.ImportedPaths,
-		Options:       &effectiveOpts,
-	}
+	buildReq := req
+	buildReq.Options = &effectiveOpts
+	buildReq.ProjectAliases = handler.projectAliases.lookup(handler.ctx, req.WorkspaceRoot, req.Filepath)
 
 	workspaceSymbolsEnabled := effectiveOpts.WorkspaceSymbols && handler.goplsManager != nil
 
